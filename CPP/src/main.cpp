@@ -41,13 +41,14 @@ struct Arguments {
     std::string country;
     std::string icon;
     std::string colour = "0,0,0";  // Default black
+    std::string bg_colour;          // Default transparent
     std::string output = "qrcode.png";
 };
 
-// RGB Color structure
-struct RGB {
-    uint8_t r, g, b;
-    RGB(uint8_t r = 0, uint8_t g = 0, uint8_t b = 0) : r(r), g(g), b(b) {}
+// RGBA Color structure
+struct RGBA {
+    uint8_t r, g, b, a;
+    RGBA(uint8_t r = 0, uint8_t g = 0, uint8_t b = 0, uint8_t a = 255) : r(r), g(g), b(b), a(a) {}
 };
 
 // Simple image class
@@ -57,52 +58,54 @@ public:
     std::vector<uint8_t> data;
     
     Image() : width(0), height(0), channels(0) {}
-    Image(int w, int h, int c = 3) : width(w), height(h), channels(c), data(w * h * c, 255) {}
-    
-    void setPixel(int x, int y, RGB color) {
+    Image(int w, int h, int c = 4) : width(w), height(h), channels(c), data(w * h * c, 0) {}
+
+    void setPixel(int x, int y, RGBA color) {
         if (x >= 0 && x < width && y >= 0 && y < height) {
             int idx = (y * width + x) * channels;
             data[idx] = color.r;
             data[idx + 1] = color.g;
             data[idx + 2] = color.b;
+            if (channels == 4) data[idx + 3] = color.a;
         }
     }
-    
-    RGB getPixel(int x, int y) const {
+
+    RGBA getPixel(int x, int y) const {
         if (x >= 0 && x < width && y >= 0 && y < height) {
             int idx = (y * width + x) * channels;
-            return RGB(data[idx], data[idx + 1], data[idx + 2]);
+            uint8_t a = (channels == 4) ? data[idx + 3] : 255;
+            return RGBA(data[idx], data[idx + 1], data[idx + 2], a);
         }
-        return RGB(255, 255, 255);
+        return RGBA(255, 255, 255, 255);
     }
-    
+
     bool load(const std::string& filename) {
         int w, h, c;
-        uint8_t* imgData = stbi_load(filename.c_str(), &w, &h, &c, 3);
+        uint8_t* imgData = stbi_load(filename.c_str(), &w, &h, &c, 4);
         if (!imgData) return false;
-        
+
         width = w;
         height = h;
-        channels = 3;
-        data.assign(imgData, imgData + w * h * 3);
+        channels = 4;
+        data.assign(imgData, imgData + w * h * 4);
         stbi_image_free(imgData);
         return true;
     }
-    
+
     bool save(const std::string& filename) const {
         return stbi_write_png(filename.c_str(), width, height, channels, data.data(), width * channels) != 0;
     }
 };
 
-// Parse color string to RGB
-RGB parseColor(const std::string& colorStr) {
+// Parse color string to RGBA
+RGBA parseColor(const std::string& colorStr) {
     std::string s = colorStr;
-    
+
     // Remove leading # if present
     if (!s.empty() && s[0] == '#') {
         s = s.substr(1);
     }
-    
+
     // Try hex format (e.g., "FF5733")
     if (s.length() == 6) {
         bool isHex = true;
@@ -116,10 +119,10 @@ RGB parseColor(const std::string& colorStr) {
             int r = std::stoi(s.substr(0, 2), nullptr, 16);
             int g = std::stoi(s.substr(2, 2), nullptr, 16);
             int b = std::stoi(s.substr(4, 2), nullptr, 16);
-            return RGB(r, g, b);
+            return RGBA(r, g, b);
         }
     }
-    
+
     // Try RGB format (e.g., "10,30,91")
     std::regex rgbPattern(R"((\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3}))");
     std::smatch match;
@@ -128,13 +131,13 @@ RGB parseColor(const std::string& colorStr) {
         int g = std::stoi(match[2]);
         int b = std::stoi(match[3]);
         if (r <= 255 && g <= 255 && b <= 255) {
-            return RGB(r, g, b);
+            return RGBA(r, g, b);
         }
     }
-    
+
     // Default to black
     std::cerr << "Warning: Invalid color format '" << colorStr << "'. Using black." << std::endl;
-    return RGB(0, 0, 0);
+    return RGBA(0, 0, 0);
 }
 
 // Build QR code content from arguments
@@ -187,18 +190,18 @@ std::string buildContent(const Arguments& args) {
 }
 
 // Create QR code image
-Image createQRImage(const QrCode& qr, RGB color, int scale = 10, int border = 4) {
+Image createQRImage(const QrCode& qr, RGBA color, RGBA bgColor, int scale = 10, int border = 4) {
     int size = qr.getSize();
     int imgSize = (size + border * 2) * scale;
-    Image img(imgSize, imgSize, 3);
-    
-    // Fill with white background
+    Image img(imgSize, imgSize, 4);
+
+    // Fill with background color
     for (int y = 0; y < imgSize; y++) {
         for (int x = 0; x < imgSize; x++) {
-            img.setPixel(x, y, RGB(255, 255, 255));
+            img.setPixel(x, y, bgColor);
         }
     }
-    
+
     // Draw QR code modules
     for (int qy = 0; qy < size; qy++) {
         for (int qx = 0; qx < size; qx++) {
@@ -213,44 +216,44 @@ Image createQRImage(const QrCode& qr, RGB color, int scale = 10, int border = 4)
             }
         }
     }
-    
+
     return img;
 }
 
 // Add icon to center of QR code
-void addIcon(Image& qrImg, const std::string& iconPath) {
+void addIcon(Image& qrImg, const std::string& iconPath, RGBA bgColor) {
     Image icon;
     if (!icon.load(iconPath)) {
         std::cerr << "Warning: Could not load icon: " << iconPath << std::endl;
         return;
     }
-    
+
     // Calculate icon size (about 20-25% of QR code)
     int maxIconSize = std::min(qrImg.width, qrImg.height) / 4;
-    
+
     // Calculate scale to fit icon
     double scale = std::min((double)maxIconSize / icon.width, (double)maxIconSize / icon.height);
     int newWidth = (int)(icon.width * scale);
     int newHeight = (int)(icon.height * scale);
-    
+
     // Calculate position to center the icon
     int posX = (qrImg.width - newWidth) / 2;
     int posY = (qrImg.height - newHeight) / 2;
-    
-    // Draw white background with padding
+
+    // Draw background with padding
     int padding = 5;
     for (int y = posY - padding; y < posY + newHeight + padding; y++) {
         for (int x = posX - padding; x < posX + newWidth + padding; x++) {
-            qrImg.setPixel(x, y, RGB(255, 255, 255));
+            qrImg.setPixel(x, y, bgColor);
         }
     }
-    
+
     // Simple nearest-neighbor scaling and copy
     for (int y = 0; y < newHeight; y++) {
         for (int x = 0; x < newWidth; x++) {
             int srcX = (int)(x / scale);
             int srcY = (int)(y / scale);
-            RGB pixel = icon.getPixel(srcX, srcY);
+            RGBA pixel = icon.getPixel(srcX, srcY);
             qrImg.setPixel(posX + x, posY + y, pixel);
         }
     }
@@ -271,6 +274,7 @@ void printUsage(const char* programName) {
     std::cout << "Styling options:\n";
     std::cout << "  -i, --icon <path>              Path to icon image for center\n";
     std::cout << "  --colour, --color <color>      QR code color (hex: #FF5733 or RGB: 10,30,91)\n";
+    std::cout << "  --bg-colour, --bg-color <color> Background color (default: transparent)\n";
     std::cout << "  -o, --output <file>            Output filename (default: qrcode.png)\n\n";
     std::cout << "Examples:\n";
     std::cout << "  " << programName << " --url https://example.com\n";
@@ -310,6 +314,8 @@ Arguments parseArguments(int argc, char* argv[]) {
             args.icon = getNextArg();
         } else if (arg == "--colour" || arg == "--color") {
             args.colour = getNextArg();
+        } else if (arg == "--bg-colour" || arg == "--bg-color") {
+            args.bg_colour = getNextArg();
         } else if (arg == "-o" || arg == "--output") {
             args.output = getNextArg();
         } else if (arg == "-h" || arg == "--help") {
@@ -353,18 +359,19 @@ int main(int argc, char* argv[]) {
             return 1;
         }
         
-        // Parse color
-        RGB color = parseColor(args.colour);
-        
+        // Parse colors
+        RGBA color = parseColor(args.colour);
+        RGBA bgColor = args.bg_colour.empty() ? RGBA(0, 0, 0, 0) : parseColor(args.bg_colour);
+
         // Generate QR code
         QrCode qr = QrCode::encodeText(content.c_str(), QrCode::Ecc::HIGH);
-        
+
         // Create image
-        Image img = createQRImage(qr, color);
-        
+        Image img = createQRImage(qr, color, bgColor);
+
         // Add icon if specified
         if (!args.icon.empty()) {
-            addIcon(img, args.icon);
+            addIcon(img, args.icon, bgColor);
         }
         
         // Save image
