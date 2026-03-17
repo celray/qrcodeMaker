@@ -106,14 +106,26 @@ RGBA parseColor(const std::string& colorStr) {
         s = s.substr(1);
     }
 
-    // Try hex format (e.g., "FF5733")
+    // Try 8-digit hex RGBA format (e.g., "FF573380")
+    if (s.length() == 8) {
+        bool isHex = true;
+        for (char c : s) {
+            if (!std::isxdigit(c)) { isHex = false; break; }
+        }
+        if (isHex) {
+            int r = std::stoi(s.substr(0, 2), nullptr, 16);
+            int g = std::stoi(s.substr(2, 2), nullptr, 16);
+            int b = std::stoi(s.substr(4, 2), nullptr, 16);
+            int a = std::stoi(s.substr(6, 2), nullptr, 16);
+            return RGBA(r, g, b, a);
+        }
+    }
+
+    // Try 6-digit hex RGB format (e.g., "FF5733")
     if (s.length() == 6) {
         bool isHex = true;
         for (char c : s) {
-            if (!std::isxdigit(c)) {
-                isHex = false;
-                break;
-            }
+            if (!std::isxdigit(c)) { isHex = false; break; }
         }
         if (isHex) {
             int r = std::stoi(s.substr(0, 2), nullptr, 16);
@@ -123,9 +135,21 @@ RGBA parseColor(const std::string& colorStr) {
         }
     }
 
+    // Try RGBA format (e.g., "10,30,91,128")
+    std::regex rgbaPattern(R"((\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3}))");
+    std::smatch match;
+    if (std::regex_match(s, match, rgbaPattern)) {
+        int r = std::stoi(match[1]);
+        int g = std::stoi(match[2]);
+        int b = std::stoi(match[3]);
+        int a = std::stoi(match[4]);
+        if (r <= 255 && g <= 255 && b <= 255 && a <= 255) {
+            return RGBA(r, g, b, a);
+        }
+    }
+
     // Try RGB format (e.g., "10,30,91")
     std::regex rgbPattern(R"((\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3}))");
-    std::smatch match;
     if (std::regex_match(s, match, rgbPattern)) {
         int r = std::stoi(match[1]);
         int g = std::stoi(match[2]);
@@ -273,8 +297,8 @@ void printUsage(const char* programName) {
     std::cout << "  -H, --country <country>        Country\n\n";
     std::cout << "Styling options:\n";
     std::cout << "  -i, --icon <path>              Path to icon image for center\n";
-    std::cout << "  --colour, --color <color>      QR code color (hex: #FF5733 or RGB: 10,30,91)\n";
-    std::cout << "  --bg-colour, --bg-color <color> Background color (default: transparent)\n";
+    std::cout << "  --colour, --color <color>      QR code color (hex: #FF5733, #FF573380, or RGB(A): 10,30,91[,128])\n";
+    std::cout << "  --bg-colour, --bg-color <color> Background color (same formats, default: transparent)\n";
     std::cout << "  -o, --output <file>            Output filename (default: qrcode.png)\n\n";
     std::cout << "Examples:\n";
     std::cout << "  " << programName << " --url https://example.com\n";
